@@ -113,6 +113,7 @@ if (/Android/i.test(navigator.userAgent) && document.documentElement.requestFull
 	}, {once: true, capture: true});
 }
 </script>
+<style>#yukle-yazi{position:absolute;left:0;right:0;bottom:5%;text-align:center;color:#2b1d4f;font:600 15px/1.35 -apple-system,Roboto,Arial,sans-serif;padding:0 1.5rem;z-index:1}#status-notice{font-size:16px;line-height:1.45}</style>
 	</head>
 	<body>
 		<canvas id="canvas">
@@ -126,6 +127,7 @@ if (/Android/i.test(navigator.userAgent) && document.documentElement.requestFull
 		<div id="status">
 			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="index.png" alt="">
 			<progress id="status-progress"></progress>
+			<div id="yukle-yazi"></div>
 			<div id="status-notice"></div>
 		</div>
 
@@ -186,6 +188,30 @@ const engine = new Engine(GODOT_CONFIG);
 		threads: GODOT_THREADS_ENABLED,
 	});
 
+	// Motor SIMD ister (iOS 16.4+, Chrome 91+). Yoksa Godot hata vermeden dolu cubukta takilir, o yuzden once bakilir.
+	const yazi = document.getElementById('yukle-yazi');
+	const ios = /iP(hone|ad|od).*? OS (\d+)_(\d+)/.exec(navigator.userAgent);
+	const cihaz = '\n\n(' + (ios ? 'iOS ' + ios[2] + '.' + ios[3] : (/Android [\d.]+/.exec(navigator.userAgent) || ['Tarayıcı'])[0]) + ')';
+	let simd = false;
+	try {
+		simd = WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]));
+	} catch (e) { /* cok eski tarayici */ }
+	function dur(metin) {
+		yazi.textContent = '';
+		displayFailureNotice(metin + cihaz);
+	}
+	if (!simd || !Engine.isWebGLAvailable(2)) {
+		dur(ios
+			? 'Bu iPhone\'un yazılımı oyun için eski.\nAyarlar > Genel > Yazılım Güncelleme\'den iOS 16.4 ya da üstüne geç, sonra linki tekrar aç.'
+			: 'Bu tarayıcı oyun için eski.\nChrome\'u güncelle, sonra linki Chrome\'da tekrar aç.');
+		return;
+	}
+	window.addEventListener('unhandledrejection', function (e) {
+		if (initializing) {
+			dur('Oyun açılamadı. Diğer sekmeleri kapatıp sayfayı yenile.\n' + String((e.reason && e.reason.message) || e.reason).slice(0, 160));
+		}
+	});
+
 	if (missing.length !== 0) {
 		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
 			let serviceWorkerRegistrationPromise;
@@ -221,7 +247,18 @@ const engine = new Engine(GODOT_CONFIG);
 		setStatusMode('progress');
 		engine.startGame({
 			'onProgress': function (current, total) {
-				if (current > 0 && total > 0) {
+				if (initializing && current > 0 && total > 0) {
+					if (current < total) {
+						yazi.textContent = 'İndiriliyor: %' + Math.floor(current / total * 100);
+					} else if (!yazi.dataset.bitti) {
+						yazi.dataset.bitti = '1';
+						yazi.textContent = 'İndi, oyun açılıyor. Biraz sürebilir.';
+						setTimeout(function () {
+							if (initializing) {
+								yazi.textContent = 'Uzun sürdü. Diğer sekmeleri kapatıp sayfayı yenile.' + cihaz;
+							}
+						}, 40000);
+					}
 					statusProgress.value = current;
 					statusProgress.max = total;
 				} else {
